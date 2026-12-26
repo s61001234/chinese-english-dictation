@@ -27,7 +27,9 @@ header{display:flex;justify-content:space-between;align-items:center;padding:8px
 h1{font-size:20px;margin:0}h2{font-size:18px;margin:0 0 6px}
 .txt{color:var(--link);font-weight:600;padding:0 6px}
 main{flex:1;display:flex;flex-direction:column;width:100%;max-width:640px;margin:auto;padding:0 18px 14px}
-#out{flex:1;min-height:200px;width:100%;resize:none;border:1px solid var(--line);border-radius:14px;background:var(--field);padding:14px 16px;font-size:21px;line-height:1.6}
+.hd{display:flex;justify-content:space-between;align-items:center;min-height:44px}.hd label{font-weight:700}
+#other{height:62px;width:100%;resize:vertical;border:1px solid var(--line);border-radius:14px;background:var(--field);padding:11px 14px;font-size:17px;line-height:1.45}#other.on{height:230px}
+#out{flex:1;min-height:150px;width:100%;resize:none;border:1px solid var(--line);border-radius:14px;background:var(--field);padding:14px 16px;font-size:21px;line-height:1.6}
 .row{display:flex;gap:10px;margin-top:10px}
 .row>*{flex:1}
 .b{border:1px solid var(--line);border-radius:12px;font-weight:600;padding:0 10px;display:flex;align-items:center;justify-content:center;text-decoration:none;color:var(--ink);min-height:48px;text-align:center}
@@ -58,6 +60,9 @@ input,select,.f textarea{width:100%;min-height:48px;border:1px solid var(--line)
 <body>
 <header><h1>語音輸入</h1><button class="txt" id="open">Settings</button></header>
 <main>
+  <div class="hd"><label for="other">對方的訊息</label><button class="txt" id="clro" hidden>清空</button></div>
+  <textarea id="other" placeholder="把對方的長訊息貼在這裡，邊看邊說"></textarea>
+  <div class="hd"><label for="out">我說的話</label><button class="txt" id="clr" hidden>清空</button></div>
   <textarea id="out" aria-label="Your text" placeholder="Your words show up here. You can edit them."></textarea>
   <div class="row"><button class="b" id="copy" disabled>Copy</button><button class="b" id="fixb" disabled>Fix a word</button><button class="b" id="appb" aria-expanded="false">Open app</button></div>
   <div id="apps" hidden></div>
@@ -87,11 +92,11 @@ input,select,.f textarea{width:100%;min-height:48px;border:1px solid var(--line)
     <div class="f"><label for="style">Writing style</label>
       <select id="style"><option value="tidy">Light edit so it reads smoothly</option><option value="exact">Keep my exact words, fix punctuation</option></select></div>
     <div class="f"><label for="model">Gemini model</label>
-      <select id="model"><option value="gemini-3.8-flash">Most careful (fewer free uses a day)</option><option value="gemini-3.5-flash-lite">Fast (more free uses a day)</option></select>
-      <p>If one runs out for the day, the other takes over.</p></div>
+      <select id="model"><option value="gemini-3.5-flash-lite">Fast (more free uses a day)</option><option value="gemini-3.8-flash">Most careful (often slow, fewer free uses a day)</option></select>
+      <p>If one is slow or runs out for the day, the other takes over.</p></div>
     <button class="main" id="save">Save</button>
     <div class="f" style="margin-top:20px;border:0"><h2>Recent</h2><div id="hist"></div>
-      <p>The last 20 texts, kept only on this phone. Recordings are never saved. On Google's free plan, Google may use what you say to improve its products, so leave out client details.</p></div>
+      <p>The last 200 texts, kept only on this phone. Recordings are never saved. On Google's free plan, Google may use what you say to improve its products, so leave out client details.</p></div>
   </form>
 </div>
 <script>
@@ -101,18 +106,25 @@ const $=id=>document.getElementById(id);
 const get=(k,d)=>{try{return localStorage.getItem("dictate."+k)??d}catch{return d}};
 const set=(k,v)=>{try{localStorage.setItem("dictate."+k,v);return true}catch{return false}};
 let shared="";try{shared=localStorage.getItem("canto.key")||""}catch{}
-const cfg={key:get("key","")||shared,words:get("words","PCNA\n華人護理協會"),style:get("style","tidy"),model:get("model","gemini-3.8-flash")};
-if(get("v","")!=="2"){cfg.style="tidy";cfg.model="gemini-3.8-flash";set("style",cfg.style);set("model",cfg.model);set("v","2")} // better sentence breaks for people who saved the first version's settings
+const cfg={key:get("key","")||shared,words:get("words","PCNA\n華人護理協會"),style:get("style","tidy"),model:get("model","gemini-3.5-flash-lite")};
+if(get("v","")!=="3"){if(get("v","")!=="2")set("style",cfg.style="tidy");set("model",cfg.model="gemini-3.5-flash-lite");set("v","3")} // the careful model often takes 20 seconds or more, so the fast one is now the start setting
 const API="https://generativelanguage.googleapis.com/v1beta/models";
 const THINK={"gemini-3.5-flash-lite":"minimal","gemini-3.8-flash":"low"};
 const MAX=300; // seconds per recording
-let rec=null,busy=false,starting=false,kept=null;
+let halt=null,rec=null,busy=false,starting=false,kept=null;
 
 const say=(t,bad)=>{$("status").textContent=t;$("status").className=bad?"bad":""};
 const label=t=>{$("go").querySelector("span").textContent=t};
-const show=t=>{$("out").value=t;tools()};
-const tools=()=>{const e=!$("out").value.trim();$("copy").disabled=$("fixb").disabled=e};
-$("out").oninput=tools;
+const show=t=>{gone.out="";$("out").value=t;tools()};
+let gone={other:"",out:""},fitted=null;
+const fit=()=>{const e=$("other");if(!e.clientHeight||fitted===e.value)return;fitted=e.value;let z=17;e.style.fontSize=z+"px";while(e.value&&z>13&&e.scrollHeight>e.clientHeight)e.style.fontSize=--z+"px"};
+addEventListener("resize",()=>{fitted=null;fit()});
+const tools=()=>{const e=!$("out").value.trim();$("copy").disabled=$("fixb").disabled=e;
+  for(const[k,b]of[["other","clro"],["out","clr"]]){const v=$(k).value;$(b).hidden=!v&&!gone[k];$(b).textContent=v?"清空":"復原"}
+  $("other").classList.toggle("on",!!$("other").value);fit()};
+for(const[k,b]of[["other","clro"],["out","clr"]])$(b).onclick=()=>{if(busy)return;const e=$(k);if(e.value){gone[k]=e.value;e.blur();e.value="";if(k==="out"){$("fix").hidden=true;say("Speak Chinese, English or both.")}}else{e.value=gone[k];gone[k]=""}tools()};
+$("other").oninput=()=>{gone.other="";tools()};
+$("out").oninput=()=>{gone.out="";tools()};
 
 /* ---- word list ---- */
 const list=()=>cfg.words.split("\n").map(l=>{const[r,...w]=l.split("=");return{r:r.trim(),w:w.join("=").split(/[,，、]/).map(x=>x.trim()).filter(Boolean)}}).filter(x=>x.r);
@@ -132,36 +144,45 @@ const trad=async t=>{if(!SIMP.test(t))return t;const c=await loadCC();return c?c
 async function start(){
   if(!cfg.key){openPanel();$("msg").textContent="Add your Gemini key first.";$("key").focus();return}
   if(!navigator.mediaDevices?.getUserMedia||!self.MediaRecorder){say("This browser cannot record. Open the page in Safari.",1);return}
-  starting=true;label("Opening mic");let stream;
+  starting=true;label("Opening mic");let stream,ac;try{ac=new(self.AudioContext||self.webkitAudioContext)();ac.resume?.().catch(()=>{})}catch{}
   try{
     stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
     const type=["audio/mp4","audio/webm;codecs=opus","audio/webm"].find(t=>MediaRecorder.isTypeSupported?.(t));
     const mr=new MediaRecorder(stream,type?{mimeType:type}:{}),chunks=[];
-    const r=rec={mr,stream,t0:Date.now()};
+    const r=rec={mr,stream,ac,chunks,pcm:[],t0:Date.now()};
     r.blob=new Promise(res=>{mr.onstop=()=>res(new Blob(chunks,{type:mr.mimeType||type||"audio/mp4"}))});
     mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
     stream.getTracks()[0].onended=()=>{if(rec===r)finish()};
-    try{r.ac=new(self.AudioContext||self.webkitAudioContext)();const an=r.ac.createAnalyser();an.fftSize=512;r.ac.createMediaStreamSource(stream).connect(an);const d=new Uint8Array(512);
+    try{const an=ac.createAnalyser(),src=ac.createMediaStreamSource(stream);an.fftSize=512;src.connect(an);
+      /* take the sound directly: decoding a finished recording can lock up iPhone browsers */
+      const sp=r.sp=ac.createScriptProcessor(4096,1,1);sp.onaudioprocess=e=>{if(rec===r)r.pcm.push(new Float32Array(e.inputBuffer.getChannelData(0)))};src.connect(sp);sp.connect(ac.destination);const d=new Uint8Array(512);
       const tick=()=>{if(rec!==r)return;an.getByteTimeDomainData(d);let m=0;for(const v of d)m=Math.max(m,Math.abs(v-128));$("go").querySelector("i").style.transform=`scaleX(${Math.min(1,m/70)})`;requestAnimationFrame(tick)};tick()}catch{}
     mr.start(1000);
     r.timer=setInterval(()=>{const s=Math.floor((Date.now()-r.t0)/1000);say(`Listening ${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`+(s>MAX-30?". Stops at 5 minutes.":""));if(s>=MAX)finish()},500);
     label("Tap when done");say("Listening 0:00. Speak Chinese, English or both.");
-  }catch(e){stream?.getTracks().forEach(t=>t.stop());rec=null;label("Tap to talk");
+  }catch(e){stream?.getTracks().forEach(t=>t.stop());ac?.close?.().catch(()=>{});rec=null;label("Tap to talk");
     say(e.name==="NotAllowedError"?"The microphone is off for this page. Allow it, then tap again.":"The microphone did not start. Close other apps using it, then tap again.",1)}
   finally{starting=false}
 }
-async function stopRec(){const r=rec;rec=null;clearInterval(r.timer);$("go").querySelector("i").style.transform="scaleX(0)";
-  if(r.mr.state!=="inactive")r.mr.stop();const b=await r.blob;r.stream.getTracks().forEach(t=>t.stop());r.ac?.close().catch(()=>{});return b}
-/* 16 kHz mono WAV: iPhone's own format is not on Gemini's list */
-async function wav(blob){
-  const raw=await blob.arrayBuffer(),A=self.OfflineAudioContext||self.webkitOfflineAudioContext;
-  const src=await new A(1,1,44100).decodeAudioData(raw),n=Math.max(1,Math.ceil(src.duration*16000)),off=new A(1,n,16000),s=off.createBufferSource();
-  s.buffer=src;s.connect(off.destination);s.start();
-  const pcm=(await off.startRendering()).getChannelData(0),v=new DataView(new ArrayBuffer(44+n*2));let peak=0;
+async function stopRec(){const r=rec,sec=(Date.now()-r.t0)/1000;rec=null;clearInterval(r.timer);$("go").querySelector("i").style.transform="scaleX(0)";
+  const rate=r.ac?.sampleRate||48000;try{r.sp?.disconnect()}catch{}
+  const n=r.pcm.reduce((a,c)=>a+c.length,0);
+  try{if(r.mr.state!=="inactive")r.mr.stop()}catch{}
+  /* the phone does not always report that the recorder stopped, so never wait for long */
+  const b=n/rate>sec*.6?null:await Promise.race([r.blob,new Promise(z=>setTimeout(()=>z(new Blob(r.chunks,{type:r.mr.mimeType||"audio/mp4"})),2500))]);
+  r.stream.getTracks().forEach(t=>t.stop());r.ac?.close?.().catch(()=>{});
+  if(!b)return wav(r.pcm,n,rate);
+  if(!b.size||sec<.4)throw Object.assign(new Error(),{quiet:1});
+  return{buf:await b.arrayBuffer(),mime:/webm/.test(b.type)?"audio/webm":"audio/m4a"}}
+/* 16 kHz mono WAV */
+function wav(parts,len,rate){
+  const all=new Float32Array(len);let o=0;for(const p of parts){all.set(p,o);o+=p.length}
+  const step=rate/16000,n=Math.floor(len/step),v=new DataView(new ArrayBuffer(44+n*2));let peak=0;
   const w=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
   w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
-  for(let i=0;i<n;i++){const x=Math.max(-1,Math.min(1,pcm[i]||0));if(Math.abs(x)>peak)peak=Math.abs(x);v.setInt16(44+i*2,x*32767,true)}
-  return{buf:v.buffer,sec:src.duration,peak}}
+  for(let i=0;i<n;i++){const a=Math.floor(i*step),z=Math.max(a+1,Math.min(len,Math.floor((i+1)*step)));let x=0;for(let k=a;k<z;k++)x+=all[k];x=Math.max(-1,Math.min(1,x/(z-a)));if(Math.abs(x)>peak)peak=Math.abs(x);v.setInt16(44+i*2,x*32767,true)}
+  if(n<6400||peak<.004)throw Object.assign(new Error(),{quiet:1});
+  return{buf:v.buffer,mime:"audio/wav"}}
 const b64=buf=>{const u=new Uint8Array(buf);let s="";for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(s)};
 
 /* ---- Gemini ---- */
@@ -176,29 +197,30 @@ ${cfg.style==="tidy"?"- Listen to the whole recording first, then lightly edit i
 - These are the correct spellings of names and terms they use. Use one only when it is what they said:
 ${list().map(x=>x.r+(x.w.length?` (not ${x.w.join(", ")})`:"")).join("\n")}
 Return only the finished text. If there is no speech, return exactly NONE.`;
-async function ask(model,data){
+async function ask(model,data,ctl){
   const gen={};if(THINK[model])gen.thinkingConfig={thinkingLevel:THINK[model]};
-  const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),75000);
-  try{
     const r=await fetch(`${API}/${model}:generateContent`,{method:"POST",signal:ctl.signal,headers:{"Content-Type":"application/json","x-goog-api-key":cfg.key},
-      body:JSON.stringify({systemInstruction:{parts:[{text:rules()}]},contents:[{role:"user",parts:[{inlineData:{mimeType:"audio/wav",data}},{text:"Write down this dictation."}]}],generationConfig:gen})});
+      body:JSON.stringify({systemInstruction:{parts:[{text:rules()}]},contents:[{role:"user",parts:[{inlineData:{mimeType:data.mime,data:data.b64}},{text:"Write down this dictation."}]}],generationConfig:gen})});
     const j=await r.json().catch(()=>({}));
     if(!r.ok)throw Object.assign(new Error(j.error?.message||"error"),{code:r.status});
     const c=j.candidates?.[0],text=(c?.content?.parts||[]).filter(p=>p.text&&!p.thought).map(p=>p.text).join("").trim();
     if(!text)throw Object.assign(new Error("empty"),{code:1});
-    return{text,cut:c.finishReason==="MAX_TOKENS"}
-  }finally{clearTimeout(t)}}
-async function transcribe(data){
-  const order=[cfg.model,...Object.keys(THINK).filter(m=>m!==cfg.model)];let last;
-  for(const m of order){try{return await ask(m,data)}catch(e){last=e;if(e.code===401||e.code===403||/api key/i.test(e.message)||!e.code)break}}
-  throw last}
-const why=e=>e.code===401||e.code===403||/api key/i.test(e.message)?"Google did not accept the key. Check it in Settings.":e.code===429?"Today's free Gemini uses may be finished, or you went too fast. Wait a minute and try again.":e.name==="AbortError"?"Google took too long.":!e.code?"Could not reach Google. Check your internet.":"Google had a problem with that one.";
+    return{text,cut:c.finishReason==="MAX_TOKENS"}}
+/* if the chosen model is slow or fails, the other one starts too, and the first answer wins */
+function transcribe(data,stop){return new Promise((res,rej)=>{
+  const order=[cfg.model,...Object.keys(THINK).filter(m=>m!==cfg.model)],ctls=[];let left=order.length,next=0,over=false,first=null;
+  const end=(f,x)=>{if(over)return;over=true;clearTimeout(t1);clearTimeout(t2);ctls.forEach(c=>c.abort());f(x)};
+  const go=()=>{if(over||next>=order.length)return;const m=order[next++],c=new AbortController();ctls.push(c);
+    ask(m,data,c).then(r=>end(res,r),e=>{first??=e;left--;if(e.code===401||e.code===403||/api key/i.test(e.message)||!left)end(rej,first);else go()})};
+  const t1=setTimeout(go,10000),t2=setTimeout(()=>end(rej,{late:1}),45000);
+  stop.onabort=()=>end(rej,{stopped:1});go()})}
+const why=e=>e.stopped?"Stopped.":e.late?"Google took too long.":e.code===401||e.code===403||/api key/i.test(e.message||"")?"Google did not accept the key. Check it in Settings.":e.code===429?"Today's free Gemini uses may be finished, or you went too fast. Wait a minute and try again.":!e.code?"Could not reach Google. Check your internet.":"Google had a problem with that one.";
 
-function finish(){if(!rec||busy)return;run(async()=>{const a=await wav(await stopRec());
-    if(a.sec<.4||a.peak<.004)throw Object.assign(new Error(),{quiet:1});kept=b64(a.buf);return kept})}
+function finish(){if(!rec||busy)return;run(async()=>{const a=await stopRec();kept={mime:a.mime,b64:b64(a.buf)};return kept})}
 function run(getData){
-  busy=true;$("go").disabled=true;label("Writing");say("Gemini is writing it down.");
-  const job=(async()=>{const r=await transcribe(await getData());if(/^NONE\.?$/i.test(r.text))throw Object.assign(new Error(),{quiet:1});return{...r,text:applyWords(await trad(r.text))}})();
+  busy=true;label("Writing");say("Getting the sound ready.");const ctl=new AbortController(),t0=Date.now();halt=()=>{if(Date.now()-t0>2500)ctl.abort()};
+  const clock=setInterval(()=>{const n=Math.round((Date.now()-t0)/1000);if(n>2){label("Stop waiting");say(`Gemini is writing it down. ${n} seconds`)}},1000);
+  const job=(async()=>{const d=await getData();if(ctl.signal.aborted)throw{stopped:1};say("Gemini is writing it down.");const r=await transcribe(d,ctl.signal);if(/^NONE\.?$/i.test(r.text))throw Object.assign(new Error(),{quiet:1});return{...r,text:applyWords(await trad(r.text))}})();
   /* Safari only allows copying that begins inside the tap, so the copy starts now and is filled in later */
   let copied=Promise.resolve(false);
   try{if(self.ClipboardItem&&navigator.clipboard?.write)copied=navigator.clipboard.write([new ClipboardItem({"text/plain":job.then(r=>new Blob([r.text],{type:"text/plain"}))})]).then(()=>true,()=>false)}catch{}
@@ -206,8 +228,8 @@ function run(getData){
       say((ok?"Copied. Open your app and paste.":"Done. Tap Copy.")+(r.cut?" The end may be missing.":""))})
     .catch(e=>{if(e.quiet){kept=null;say("I did not hear any speech. Try again.",1)}
       else say(why(e)+(kept?" Your recording is kept, so tap Try again.":""),1)})
-    .finally(()=>{busy=false;$("go").disabled=false;label(kept?"Try again":"Tap to talk")})}
-$("go").onclick=()=>{if(busy||starting)return;if(rec)finish();else if(kept){if(!cfg.key)openPanel();else run(async()=>kept)}else start()};
+    .finally(()=>{clearInterval(clock);halt=null;busy=false;label(kept?"Try again":"Tap to talk")})}
+$("go").onclick=()=>{if(busy){halt?.();return}if(starting)return;if(rec)finish();else if(kept){if(!cfg.key)openPanel();else run(async()=>kept)}else start()};
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&rec)finish()});
 
 /* ---- text tools ---- */
@@ -240,7 +262,7 @@ $("find").onclick=async()=>{const t=$("bulk").value.trim().slice(0,20000),m=x=>{
 
 /* ---- history ---- */
 const hist=()=>{try{const h=JSON.parse(get("hist","[]"));return Array.isArray(h)?h:[]}catch{return[]}};
-const remember=t=>set("hist",JSON.stringify([t,...hist()].slice(0,20)));
+const remember=t=>set("hist",JSON.stringify([t,...hist()].slice(0,200)));
 function drawHist(){const h=hist(),box=$("hist");box.textContent=h.length?"":"Nothing yet.";
   h.forEach((t,i)=>{const d=document.createElement("div");d.className="h";const a=document.createElement("button"),x=document.createElement("button");a.type=x.type="button";a.textContent=t;x.textContent="Delete";x.className="txt";
     a.onclick=()=>{show(t);closePanel();say("Tap Copy to use it again.")};x.onclick=()=>{const n=hist();n.splice(i,1);set("hist",JSON.stringify(n));drawHist()};d.append(a,x);box.append(d)})}
